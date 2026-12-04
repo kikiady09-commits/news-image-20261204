@@ -1,7 +1,8 @@
 // news-image-20261204 — "THE WORLD TODAY" front page, 4 Dec 2026.
 //
 // The judged artifact is the PNG sitting next to this script. This program
-// checks that file is a well-formed PNG inside the competition limits, then
+// checks that file is a well-formed PNG inside the competition limits —
+// signature, IHDR dimensions, size cap, and a valid IEND trailer — then
 // places an exact copy of it in the output folder for the judge to see.
 // It never edits pixels: the bytes that go out are the bytes that came in,
 // so two runs write identical bytes.
@@ -51,6 +52,34 @@ function readPngSize(data: Uint8Array): { width: number; height: number } {
   return { width: bigEndian32(data, 16), height: bigEndian32(data, 20) };
 }
 
+// The IEND chunk is always the last 12 bytes of a PNG: a 4-byte length of 0,
+// the ASCII type "IEND", and the CRC-32 of "IEND" (0xAE426082). A file that
+// ends without it is truncated, even if its header and pixels look fine.
+function checkPngTrailer(data: Uint8Array): void {
+  const IEND_CRC = 0xae426082;
+  if (data.length < 12) {
+    die("entry.png is too short to hold a PNG trailer.");
+  }
+  const tail = data.length - 12;
+  if (bigEndian32(data, tail) !== 0) {
+    die(
+      `entry.png has no valid IEND trailer (last chunk length is ${bigEndian32(data, tail)}, expected 0).`,
+    );
+  }
+  const chunkTag = String.fromCharCode(
+    data[tail + 4]!,
+    data[tail + 5]!,
+    data[tail + 6]!,
+    data[tail + 7]!,
+  );
+  if (chunkTag !== "IEND") {
+    die(`entry.png has no valid IEND trailer (last chunk is ${chunkTag}, expected IEND).`);
+  }
+  if (bigEndian32(data, tail + 8) !== IEND_CRC) {
+    die("entry.png has no valid IEND trailer (IEND CRC mismatch — the file may be corrupted).");
+  }
+}
+
 function main(): void {
   const here = dirname(fileURLToPath(import.meta.url));
   const sourcePath = join(here, "entry.png");
@@ -75,6 +104,7 @@ function main(): void {
   if (onDisk !== data.length) {
     die("entry.png changed size while reading it; refusing to copy a moving file.");
   }
+  checkPngTrailer(data);
 
   mkdirSync(outDir, { recursive: true });
   writeFileSync(destPath, data);
